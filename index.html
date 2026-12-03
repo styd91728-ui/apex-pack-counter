@@ -1,0 +1,251 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apex 开箱计数器</title>
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;background:#10131b;color:#f2f3f7;
+  font-family:"Microsoft YaHei",sans-serif;
+}
+main{max-width:900px;margin:35px auto;padding:20px}
+h1{margin-bottom:5px;color:#ff624d}
+.sub{color:#9299aa;font-size:13px}
+.panel{
+  background:#1b202c;border:1px solid #303849;
+  border-radius:15px;padding:22px;margin:18px 0;
+}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stat{background:#252c3a;padding:18px;border-radius:12px}
+.stat small{color:#aab2c3}
+.num{font-size:35px;font-weight:bold;margin-top:8px}
+.progress{
+  height:14px;background:#343c4c;border-radius:20px;
+  overflow:hidden;margin:16px 0 8px;
+}
+.bar{height:100%;background:#ff624d;width:0%;transition:.3s}
+button,input{
+  border:0;border-radius:8px;padding:12px;font-size:14px;
+}
+button{cursor:pointer;font-weight:bold}
+.primary{background:#ff624d;color:white}
+.secondary{background:#30394a;color:white}
+.danger{background:#773a3a;color:white}
+button:hover{filter:brightness(1.15)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}
+input{
+  background:#111722;color:white;border:1px solid #394356;
+  width:100%;margin-top:8px;
+}
+.batch{display:flex;gap:10px;align-items:end}
+.batch>div{flex:1}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:12px 8px;border-bottom:1px solid #303849}
+th{color:#ff9a8d}
+.history{overflow-x:auto;max-height:350px;overflow-y:auto}
+.muted{color:#9299aa;font-size:12px}
+@media(max-width:550px){
+  .num{font-size:26px}
+  .batch{flex-direction:column;align-items:stretch}
+  .stats{grid-template-columns:1fr 1fr}
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>APEX 开箱计数器</h1>
+  <div class="sub">HEIRLOOM TRACKER · 500 PACK GUARANTEE</div>
+
+  <section class="panel">
+    <div class="stats">
+      <div class="stat">
+        <small>当前轮次开箱数量</small>
+        <div class="num" id="count">0 / 500</div>
+      </div>
+      <div class="stat">
+        <small>距离保底还需</small>
+        <div class="num" id="remaining">500</div>
+      </div>
+    </div>
+    <div class="progress"><div class="bar" id="bar"></div></div>
+    <div class="muted" id="percent">保底进度：0%</div>
+    <div class="actions">
+      <button class="primary" onclick="add(1,'单箱')">＋ 开启 1 箱</button>
+      <button class="secondary" onclick="undo()">↶ 撤销上次操作</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h3>批量开箱</h3>
+    <div class="batch">
+      <div>
+        <label>本次开启数量</label>
+        <input type="number" id="amount" min="1" max="10000" value="10">
+      </div>
+      <button class="primary" onclick="batchAdd()">确认记录</button>
+    </div>
+    <p class="muted">批量操作会为每箱分别生成时间记录。</p>
+  </section>
+
+  <section class="panel">
+    <h3>本轮开箱信息</h3>
+    <p>开始时间：<b id="start">尚未开始</b></p>
+    <p>最近开箱：<b id="last">暂无记录</b></p>
+    <p>历史轮次：<b id="rounds">0</b></p>
+    <div class="actions">
+      <button class="primary" onclick="heirloom()">获得传家宝 · 开启新一轮</button>
+      <button class="secondary" onclick="exportCSV()">导出 CSV</button>
+      <button class="secondary" onclick="exportJSON()">导出 JSON</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h3>开箱历史记录</h3>
+    <div class="history">
+      <table>
+        <thead>
+          <tr><th>轮次</th><th>箱子序号</th><th>记录方式</th><th>开箱时间</th></tr>
+        </thead>
+        <tbody id="history"></tbody>
+      </table>
+    </div>
+    <p class="muted" id="empty">暂无开箱记录</p>
+  </section>
+
+  <div class="actions">
+    <button class="danger" onclick="resetAll()">清空全部数据</button>
+  </div>
+  <p class="muted">数据仅保存在当前浏览器本地，不会自动上传。</p>
+</main>
+
+<script>
+const KEY = 'apex_pack_tracker_v1';
+let data = JSON.parse(localStorage.getItem(KEY) || 'null') || {
+  round:1, count:0, start:null, records:[], actions:[]
+};
+
+function save(){
+  localStorage.setItem(KEY,JSON.stringify(data));
+  render();
+}
+function time(){
+  return new Date().toISOString();
+}
+function display(t){
+  if(!t)return '暂无记录';
+  return new Date(t).toLocaleString('zh-CN',{hour12:false});
+}
+function add(n,type){
+  if(!Number.isInteger(n)||n<1)return;
+  if(data.count===0&&!data.start)data.start=time();
+
+  const action={
+    ids:[],oldStart:data.start,oldCount:data.count
+  };
+
+  for(let i=0;i<n;i++){
+    const r={
+      id:crypto.randomUUID(),
+      round:data.round,
+      number:data.count+1,
+      type,
+      time:time()
+    };
+    data.records.push(r);
+    action.ids.push(r.id);
+    data.count++;
+  }
+  data.actions.push(action);
+  save();
+}
+function batchAdd(){
+  const n=Number(document.getElementById('amount').value);
+  if(!Number.isInteger(n)||n<1||n>10000){
+    alert('请输入 1 到 10000 之间的整数');
+    return;
+  }
+  add(n,'批量');
+}
+function undo(){
+  if(!data.actions.length){
+    alert('没有可以撤销的操作');
+    return;
+  }
+  if(!confirm('确定撤销最近一次开箱操作吗？'))return;
+
+  const a=data.actions.pop();
+  const ids=new Set(a.ids);
+  data.records=data.records.filter(r=>!ids.has(r.id));
+  data.count=a.oldCount;
+  data.start=a.oldStart;
+  save();
+}
+function heirloom(){
+  if(!confirm('确认已经获得传家宝？\n当前轮次将归档，并开始新一轮计数。'))return;
+  data.round++;
+  data.count=0;
+  data.start=null;
+  data.actions=[];
+  save();
+}
+function resetAll(){
+  if(!confirm('确定清空所有轮次、记录和数据？此操作不可撤销！'))return;
+  if(!confirm('再次确认：彻底清空全部数据？'))return;
+  data={round:1,count:0,start:null,records:[],actions:[]};
+  save();
+}
+function download(content,name,type){
+  const blob=new Blob([content],{type});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;a.download=name;a.click();
+  URL.revokeObjectURL(url);
+}
+function exportJSON(){
+  download(JSON.stringify(data,null,2),
+    'Apex开箱记录.json','application/json;charset=utf-8');
+}
+function exportCSV(){
+  const rows=[['轮次','箱子序号','记录方式','开箱时间']];
+  data.records.forEach(r=>{
+    rows.push([r.round,r.number,r.type,display(r.time)]);
+  });
+  const csv='\uFEFF'+rows.map(row=>
+    row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')
+  ).join('\r\n');
+  download(csv,'Apex开箱历史.csv','text/csv;charset=utf-8');
+}
+function render(){
+  const count=data.count;
+  const p=Math.min(count/500*100,100);
+  document.getElementById('count').textContent=count+' / 500';
+  document.getElementById('remaining').textContent=Math.max(0,500-count);
+  document.getElementById('bar').style.width=p+'%';
+  document.getElementById('percent').textContent=
+    '保底进度：'+p.toFixed(1)+'%';
+  document.getElementById('start').textContent=display(data.start);
+  const last=data.records[data.records.length-1];
+  document.getElementById('last').textContent=last?display(last.time):'暂无记录';
+  document.getElementById('rounds').textContent=data.round-1;
+
+  const tbody=document.getElementById('history');
+  tbody.innerHTML='';
+  [...data.records].reverse().forEach(r=>{
+    const tr=document.createElement('tr');
+    [r.round,r.number,r.type,display(r.time)].forEach(v=>{
+      const td=document.createElement('td');
+      td.textContent=v;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  document.getElementById('empty').style.display=
+    data.records.length?'none':'block';
+}
+render();
+</script>
+</body>
+</html>
